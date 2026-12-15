@@ -1,6 +1,6 @@
 $TTL 86400
 @       IN  SOA     ns1.myempresa.test. admin.myempresa.test. (
-                2025020101  ; Serial
+                2026121401  ; Serial
                 3600        ; Refresh
                 1800        ; Retry
                 604800      ; Expire
@@ -21,6 +21,10 @@ ns2     IN  A       192.168.50.3
 ; Ejemplos de hosts
 www     IN  A       192.168.50.10
 mail    IN  A       192.168.50.20
+
+; Servicios del laboratorio
+dhcp    IN  A       192.168.50.4
+radius  IN  A       192.168.50.5
 
 ; -----------------------
 ; Registros AAAA (IPv6)

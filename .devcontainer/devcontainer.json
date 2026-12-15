@@ -1,14 +1,10 @@
 {
-  "name": "Infraestructura - Codespace",
-  "build": {
-    "dockerfile": "Dockerfile"
+  "name": "Infraestructura ISP - Codespace",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
-  "workspaceFolder": "/workspaces/infraestructura",
-  "mounts": [
-    "source=/var/run/docker.sock,target=/var/run/docker.sock,type=bind"
-  ],
-  "forwardPorts": [9090,8001,8002,8003,1053],
-  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y docker.io docker-compose-plugin iputils-ping dnsutils curl && sudo usermod -aG docker $USER || true",
-  "extensions": [],
+  "postCreateCommand": "bash scripts/generate-env.sh",
+  "postStartCommand": "echo 'Ejecute: docker compose up -d --build --wait && docker compose run --rm tester /tests/integration.sh'",
   "remoteUser": "vscode"
 }

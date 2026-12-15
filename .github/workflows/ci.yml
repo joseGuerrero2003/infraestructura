@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+jobs:
+  static:
+    name: Validación estática
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ShellCheck (entrypoints y pruebas)
+        run: shellcheck -S warning docker/*/entrypoint.sh tests/integration.sh scripts/generate-env.sh
+
+      - name: Sintaxis de Python
+        run: python3 -m py_compile tests/radius_no_message_authenticator.py
+
+      - name: docker compose config
+        run: docker compose --env-file .env.example config -q
+
+  integration:
+    name: Integración (servicios reales)
+    runs-on: ubuntu-latest
+    needs: static
+    steps:
+      - uses: actions/checkout@v4
+
+      # Secretos aleatorios solo para esta ejecución; no se imprimen ni se guardan
+      - name: Generar .env de prueba
+        run: bash scripts/generate-env.sh
+
+      - name: Construir y levantar el laboratorio
+        run: docker compose up -d --build --wait --wait-timeout 180
+
+      - name: Pruebas de integración (DNS, TSIG, DNSSEC, DHCP, RADIUS)
+        run: docker compose run --rm tester /tests/integration.sh
+
+      - name: Logs de los servicios (si algo falla)
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Apagar el laboratorio
+        if: always()
+        run: docker compose down -v
