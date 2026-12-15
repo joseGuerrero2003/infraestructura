@@ -1,1 +1,7 @@
-testuser Cleartext-Password := "password"
+# Plantilla de usuarios de FreeRADIUS (archivo "authorize").
+# Al arrancar, el contenedor reemplaza __RADIUS_USER__ y __RADIUS_PASSWORD__ con
+# las variables de entorno RADIUS_USER y RADIUS_PASSWORD (ver .env.example).
+# Es un usuario de laboratorio: en producción se usaría un backend (SQL/LDAP)
+# con contraseñas cifradas, no texto claro.
+
+__RADIUS_USER__ Cleartext-Password := "__RADIUS_PASSWORD__"

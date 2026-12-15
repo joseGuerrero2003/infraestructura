@@ -1,5 +1,8 @@
 # Guion de exposición: Proyecto "Infraestructura" (Demo en GitHub Codespaces)
 
+> **Nota:** guion de la presentación de clase de noviembre de 2025, sobre la demo con servicios simulados. El laboratorio actual usa servicios reales en contenedores; ver el [README](README.md).
+
+
 Objetivo: disponer de un guion completo, slide-by-slide, con el contenido de cada diapositiva y las notas exactas para presentar este proyecto en clase. Incluye pasos de demo, comandos, justificación técnica, limitaciones y el prompt para Skywork AI que genere las diapositivas visuales.
 
 Duración recomendada: 20–30 minutos (15 min presentación + 10–15 min demo + 5–10 min preguntas)

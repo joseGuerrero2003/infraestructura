@@ -1,109 +1,146 @@
-# Infraestructura de un ISP desplegado en entornos locales y pre-nube
+# Servicios de infraestructura para un ISP (DNS, DHCP y RADIUS)
 
-Este repositorio contiene una colección de configuraciones y scripts para servicios de infraestructura (DNS, DHCP, FreeRADIUS, monitoreo) originalmente preparados para un laboratorio con Vagrant y máquinas virtuales. Debido a limitaciones de recursos en máquinas locales, se adaptó la demostración para ejecutarse en GitHub Codespaces usando contenedores Docker y servicios simulados. El objetivo es poder presentar y validar la funcionalidad de los servicios de forma rápida, segura y reproducible en una sesión de clase.
+Laboratorio con los servicios de red que necesita un proveedor de Internet para atender a sus clientes, ejecutados con **software real** en contenedores y verificados con **pruebas de integración automáticas** en GitHub Actions.
 
-------
+| Servicio | Software | Qué hace en el laboratorio |
+|---|---|---|
+| DNS primario (`ns1`) | BIND 9.18 | Zona autoritativa `myempresa.test` firmada con DNSSEC y zonas reversas IPv4 e IPv6 |
+| DNS secundario (`ns2`) | BIND 9.18 | Copia de las zonas por transferencia autenticada con TSIG |
+| DHCPv4 | Kea 2.4 | Asigna direcciones del pool y entrega los DNS y el dominio propios |
+| AAA | FreeRADIUS 3.2 | Autentica suscriptores (Access-Accept / Access-Reject) |
 
-**Resumen ejecutivo**
+## Objetivo y problema que resuelve
 
-- Inicialmente el laboratorio se diseñó usando `Vagrant` y múltiples VMs (ver `Vagrantfile` y `configs/`). Esto es ideal para entornos de red real pero exige mucha memoria/CPU.
-- Para poder demostrar en entornos con recursos limitados (como el escenario de clase), migré la demo a `Codespaces` con un `devcontainer` que contiene Docker. Los servicios principales (DNS, DHCP, RADIUS) se simulan con un servicio ligero en Python que además exporta métricas Prometheus.
-- Esta migración permite: reproducibilidad, menor consumo de recursos, menor riesgo de alterar redes locales y obtener métricas observables con Prometheus.
+Un ISP necesita que sus clientes obtengan una dirección (DHCP), resuelvan nombres (DNS) y se autentiquen (RADIUS), y que esos servicios sean redundantes y seguros. El proyecto se planteó inicialmente sobre la red GPON del laboratorio i2t; para no depender del acceso físico se implementó con las mismas tecnologías en contenedores, con una topología reproducible en cualquier equipo con Docker.
 
-------
+## Arquitectura
 
-**Qué hay en este repositorio (navegación rápida)**
-
-- `Vagrantfile` + `configs/` : configuración original para despliegue con Vagrant/VirtualBox (múltiples VMs para DNS primario/secundario, DHCP, FreeRADIUS, clientes, etc.).
-- `.devcontainer/` : configuración para GitHub Codespaces (instala docker, herramientas y monta `docker.sock`).
-- `docker-compose.yml` : orquesta los servicios de demo para Codespaces (simuladores y Prometheus).
-- `docker/sim/` : imagen ligera con `sim_service.py` (Flask) que simula endpoints y exporta métricas Prometheus.
-- `monitoring/prometheus_codespaces.yml` : configuración de Prometheus usada en la demo.
-- `freeradius/`, `configs/dhcp`, `configs/dns-primary/` : archivos de configuración reales que pueden usarse para desplegar servicios verdaderos en entornos con permisos de red.
-
-------
-
-Arquitectura de la demo (simplificada)
-
-- `infra_dns_sim` (simulador TCP): responde a consultas simples y expone métricas.
-- `infra_dhcp_sim` (simulador): expone la configuración de DHCP y métricas de leases.
-- `infra_radius_sim` (simulador): expone endpoint de autenticación `/auth` y métricas de autenticaciones.
-- `infra_metrics` (agregador simulado): servicio que mantiene métricas combinadas para la demo.
-- `infra_prometheus` (Prometheus): scrapea las métricas expuestas por los simuladores y permite visualización.
-
-Los servicios están definidos en `docker-compose.yml` para ejecutar todo dentro del Codespace con puertos mapeados hacia localhost.
-
-------
-
-Guía de uso — pasos para la demostración en clase
-
-1) Abrir el repositorio en GitHub Codespaces
-   - En GitHub, usar "Code -> Open with Codespaces".
-   - Esperar a que el devcontainer se construya. El `postCreateCommand` instala `docker` y utilidades.
-
-2) Levantar la demo
-   - En el terminal integrado del Codespace (raíz del repo):
-
-```bash
-docker compose up --build -d
+```
+                    Red del laboratorio 192.168.50.0/24 (Docker)
+   ┌───────────────────────────────────────────────────────────────────────┐
+   │                                                                       │
+   │  ns1 .2  BIND primario ──(AXFR/IXFR + NOTIFY, firmados con TSIG)──▶ ns2 .3  BIND secundario
+   │          myempresa.test (DNSSEC)                                      │
+   │          50.168.192.in-addr.arpa / fd00:cafe:beef::/48 reversa        │
+   │                                                                       │
+   │  dhcp .4  Kea DHCPv4 ──▶ pool .100-.199, DNS .2 y .3, dominio myempresa.test
+   │                                                                       │
+   │  radius .5  FreeRADIUS ◀── NAS de la red .0/24 (secreto compartido + Message-Authenticator)
+   │                                                                       │
+   │  tester .60  cliente de pruebas: dig, dhclient, radclient (solo en pruebas)
+   └───────────────────────────────────────────────────────────────────────┘
+   Docker asigna .1-.62 a los servidores; el pool DHCP queda fuera de ese rango.
 ```
 
-3) Verificar que los contenedores estén corriendo
+- **TSIG:** la llave `hmac-sha256` la genera el primario al primer arranque (`tsig-keygen`) en un volumen compartido; el secundario la monta en solo lectura. No está en el repositorio.
+- **DNSSEC:** `dnssec-policy default` con *inline signing*; BIND genera y rota las llaves y el secundario sirve la zona firmada.
+- **RADIUS:** el secreto y el usuario de laboratorio llegan por variables de entorno. Se exige `Message-Authenticator` en todas las peticiones (mitigación de BlastRADIUS, CVE-2024-3596).
 
-```bash
-docker ps
+## Estructura
+
+```
+docker-compose.yml           Servicios, red 192.168.50.0/24 con IP fijas y volumen de la llave TSIG
+configs/dns-primary/         named.conf.options, named.conf.local y zonas (master_zones/)
+configs/dns-secondary/       named.conf.options y named.conf.local
+configs/dhcp/                kea-dhcp4.conf y kea-dhcp6.conf
+freeradius/                  clients.conf y plantilla de usuarios
+docker/{bind,kea,freeradius,tester}/   Dockerfile y entrypoint de cada imagen (Ubuntu 24.04)
+tests/integration.sh         Pruebas de integración contra los servicios en ejecución
+tests/radius_no_message_authenticator.py   Petición RADIUS sin Message-Authenticator (BlastRADIUS)
+scripts/generate-env.sh      Genera .env con secretos aleatorios
+.github/workflows/ci.yml     Validación estática + laboratorio completo + pruebas
 ```
 
-4) Probar los servicios (comandos rápidos)
+## Requisitos
 
-- DNS (simulado, HTTP/TCP):
-  ```bash
-  curl http://127.0.0.1:1053/
-  # (si instalas dnsutils en el devcontainer, puedes usar dig con TCP)
-  dig +tcp @127.0.0.1 -p 1053 example.com
-  ```
+Docker con el plugin Compose v2. Alternativa sin instalar nada: abrir el repositorio en GitHub Codespaces (`.devcontainer/` incluye Docker).
 
-- DHCP (simulado):
-  ```bash
-  curl http://127.0.0.1:8001/leases
-  docker logs -f infra_dhcp_sim
-  ```
-
-- FreeRADIUS (simulado):
-  ```bash
-  curl "http://127.0.0.1:8002/auth?user=alumno"
-  ```
-
-- Métricas y Prometheus:
-  - Abrir `http://127.0.0.1:9090` (Ports view si necesitas publicar puerto desde Codespaces).
-  - En Prometheus → Status → Targets verás `metrics_sim`, `dhcp_sim` y `radius_sim` como UP.
-  - Consultas de ejemplo: `dns_queries_total`, `dhcp_leases_active`, `radius_auth_success_total`.
-
-5) Parar y limpiar:
+## Instalación y ejecución
 
 ```bash
-docker compose down
+./scripts/generate-env.sh                       # crea .env con secretos aleatorios
+docker compose up -d --build --wait             # construye y levanta los 4 servicios
+docker compose run --rm tester /tests/integration.sh
+docker compose down -v                          # apaga y borra el volumen de la llave TSIG
 ```
 
-------
+En Git Bash (Windows), anteponer `MSYS_NO_PATHCONV=1` al comando de pruebas para que Git Bash no convierta `/tests/integration.sh` en una ruta de Windows:
 
-Explicación técnica y pedagógica (qué estamos demostrando)
+```bash
+MSYS_NO_PATHCONV=1 docker compose run --rm tester /tests/integration.sh
+```
 
-- DNS: el servicio DNS traduce nombres a direcciones. En el laboratorio original se usan zonas maestras y DNSSEC; en la demo de Codespaces usamos un simulador que ilustra respuestas y exporta métricas.
-- DHCP: protocolo para asignación dinámica de direcciones IP. En el entorno real, Kea o isc-dhcp atienden sobre UDP/67-68 — sin embargo Codespaces impide manipular la red host, por lo que usamos una simulación que muestra la configuración de subredes y leases.
-- FreeRADIUS: servidor de autenticación para redes (802.1X, etc.). La demo simula peticiones de autentificación (`Access-Accept` / `Access-Reject`) y contabiliza éxitos para Prometheus.
-- Observabilidad (Prometheus): recopilamos métricas de los servicios simulados para mostrar cómo monitorizar disponibilidad, tráfico y éxito/fracaso de operaciones.
+Consultas manuales desde el contenedor de pruebas:
 
-Esta aproximación (simuladores + Prometheus) facilita explicar los conceptos sin depender de privilegios o topologías de red complejas.
+```bash
+docker compose run --rm tester -c 'dig @192.168.50.2 www.myempresa.test +short'
+docker compose run --rm tester -c 'dig @192.168.50.3 -x fd00:cafe:beef::2 +short'
+docker compose run --rm tester -c 'dig +dnssec @192.168.50.2 myempresa.test SOA'
+```
 
-------
+### Configuración
 
-Limitaciones y cómo realizar una demo 'real' completa
+| Variable (`.env`) | Uso |
+|---|---|
+| `RADIUS_SECRET` | Secreto compartido NAS ↔ FreeRADIUS (mínimo 16 caracteres) |
+| `RADIUS_USER`, `RADIUS_PASSWORD` | Suscriptor de laboratorio (contraseña mínimo 12 caracteres) |
 
-- UDP y privilegios de red: para que DHCP y DNS funcionen de forma nativa en la red (clientes obteniendo IPs, DNS sobre UDP), necesitas un host/VM con capacidad de manipular interfaces de red (CAP_NET_ADMIN) o desplegar en hardware/VM en la nube.
-- Recomendación para demo real:
-  1. Reservar una VM (cloud provider o máquina local) con permisos para ejecutar contenedores con capacidades de red.
-  2. Desplegar Kea DHCP y Bind9/FreeRADIUS reales usando las configuraciones en `configs/` y `freeradius/`.
-  3. Probar con clientes reales en la misma red o mediante VLANs/segmentación.
+FreeRADIUS no arranca con el secreto por defecto `testing123` ni con los valores de ejemplo de `.env.example`.
 
-------
+## Pruebas y resultados
+
+`tests/integration.sh` ejecuta 31 comprobaciones contra los servicios reales:
+
+| Área | Comprobaciones |
+|---|---|
+| DNS (en ns1 y ns2) | Registros A, AAAA y NS; PTR IPv4 e IPv6; mismo serial en primario y secundario |
+| TSIG | AXFR sin llave rechazada; AXFR con llave aceptada; el secundario no transfiere a nadie |
+| DNSSEC | RRSIG y DNSKEY en el primario; el secundario sirve la zona firmada |
+| DHCPv4 | Un cliente obtiene un lease del pool con los DNS `192.168.50.2, 192.168.50.3` y el dominio `myempresa.test` |
+| RADIUS | Usuario válido aceptado; contraseña incorrecta y usuario inexistente rechazados; secreto inválido y petición sin `Message-Authenticator` descartadas |
+
+**Dónde se ejecutaron:**
+
+- **Servicios reales sin contenedores:** BIND 9.18.39, Kea 2.4.1 y FreeRADIUS 3.2.5 (las mismas versiones de Ubuntu 24.04), cada uno en su propio *network namespace* con las IP del compose y los `entrypoint.sh` de este repositorio. Resultado: **31/31 en 3 ejecuciones desde cero**.
+- **Comprobación de que la prueba de BlastRADIUS es válida:** la misma petición sin `Message-Authenticator` recibe `Access-Accept` de un servidor configurado con `require_message_authenticator = no`, y se descarta con la configuración del repositorio.
+- **Contenedores en Windows:** Docker Desktop 25.0.3 con Git Bash, construyendo las imágenes desde cero. Resultado: **31/31**. Esta ejecución encontró tres problemas que no aparecían en Linux y que quedaron corregidos (ver Lecciones aprendidas).
+- **Contenedores en GitHub Actions:** el workflow `CI` construye las imágenes, levanta el compose y ejecuta las mismas pruebas en cada push y pull request.
+- **DHCPv6:** `kea-dhcp6 -t` valida la configuración en cada arranque del contenedor, pero el servidor no se ejecuta: la red del laboratorio en Docker es solo IPv4.
+
+## Seguridad
+
+- **Sin secretos en el repositorio:** la llave TSIG se genera al arrancar; los secretos de RADIUS viven en `.env` (ignorado por Git). La llave TSIG que existió en versiones anteriores del repositorio quedó en el historial de Git y ya no se usa: el laboratorio genera una nueva en cada volumen.
+- **DNS:** consultas y recursión solo desde la red del laboratorio; transferencias solo con TSIG; versión de BIND oculta.
+- **RADIUS:** clientes limitados a `192.168.50.0/24`; `Message-Authenticator` obligatorio; validación de los valores de entrada en el arranque.
+- **DHCP:** `authoritative` y pool separado del rango de IP fijas.
+
+## Limitaciones conocidas
+
+- **DHCPv6 no se ejecuta en Docker** (red solo IPv4); la configuración está validada sintácticamente.
+- **Usuario RADIUS en texto claro** en el archivo `authorize` del contenedor: aceptable en laboratorio; en producción se usaría un backend SQL/LDAP con contraseñas cifradas.
+- **Sin integración DHCP → DNS (DDNS):** los leases no crean registros en BIND.
+- **No se ejecutó sobre una red GPON real** ni con equipos de cliente físicos.
+- **Codespaces:** la configuración de `.devcontainer/` usa la feature oficial `docker-in-docker`, pero no se probó en un Codespace.
+
+## Lecciones aprendidas
+
+- Las zonas reversas IPv6 necesitan los 32 nibbles de la dirección: los registros PTR originales tenían 24 y nunca resolvían; `dig -x` lo dejó en evidencia.
+- `radclient` 3.2.5 agrega `Message-Authenticator` por su cuenta, así que comprobar BlastRADIUS exige construir el paquete a mano (y una prueba de control con la exigencia desactivada).
+- `inline-signing` escribe la zona firmada junto al archivo original: las zonas deben estar en un directorio escribible por BIND.
+- Docker Desktop en Windows monta los archivos con permisos 777 y FreeRADIUS se niega a arrancar si `clients.conf` es escribible por todos: la configuración se monta aparte y el entrypoint la copia con permisos 0640. FreeRADIUS escribe los errores de `freeradius -C` en su propio log, así que el entrypoint los redirige al log del contenedor para que un fallo no sea silencioso.
+- Un healthcheck que solo comprueba que el proceso existe no detecta un servicio que se reinicia en bucle: los de RADIUS y DHCP verifican que el puerto UDP esté escuchando.
+- Las dependencias de las pruebas deben probarse en la misma imagen donde corren: `python3-minimal` no incluye módulos como `secrets`, y el entorno de desarrollo sí los tenía. `generate-env.sh` tampoco debe depender de Python, que no existe en Git Bash.
+- Validar configuraciones (`named-checkconf -z`, `kea-dhcp4 -t`, `freeradius -C`) no reemplaza probar los servicios: varios scripts de la versión anterior tenían rutas que hacían fallar el aprovisionamiento sin que la sintaxis mostrara errores.
+
+## Versión anterior (no mantenida)
+
+Estos archivos se conservan como registro del diseño original y **no forman parte del laboratorio actual**:
+
+| Archivo o carpeta | Estado |
+|---|---|
+| `Vagrantfile`, `scripts/*-setup.sh`, `scripts/bootstrap.sh`, `scripts/client-setup.sh` | Laboratorio original con VMs. No aprovisiona correctamente (rutas inexistentes, BIND sin instalar, redes de clientes y servidores sin enrutamiento). Reemplazado por `docker-compose.yml`. |
+| `docker/sim/`, `monitoring/prometheus_codespaces.yml` | Demo anterior con servicios **simulados** en Python (no eran DNS, DHCP ni RADIUS reales). |
+| `k8s/`, `libreqos/`, `librenms/`, `openstack/` y sus scripts | Esqueletos de trabajo futuro, **no implementados**. |
+| `freeradius/eap.conf` | Incompleto (declara PEAP sin configurarlo); no se usa. |
+| `.devcontainer/Dockerfile` | De la demo anterior; el devcontainer actual usa una imagen base y la feature `docker-in-docker`. |
+| `PRESENTATION.md` | Guion de la presentación de clase (noviembre de 2025) sobre la demo simulada. |

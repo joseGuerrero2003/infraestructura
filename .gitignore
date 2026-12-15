@@ -35,3 +35,7 @@ __pycache__/
 node_modules/
 npm-debug.log
 yarn-error.log
+# Secretos del laboratorio (nunca al repositorio)
+.env
+*.key
+transfer.key

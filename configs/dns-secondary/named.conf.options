@@ -1,3 +1,4 @@
+// DNS secundario (ns2.myempresa.test) - BIND 9.18
 options {
     directory "/var/cache/bind";
 
@@ -6,24 +7,23 @@ options {
 
     allow-query {
         localhost;
-        127.0.0.0/8;
         192.168.50.0/24;
         fd00:cafe:beef::/64;
     };
 
-    // El secundario NO debe hacer transferencias a nadie
+    recursion yes;
+    allow-recursion {
+        localhost;
+        192.168.50.0/24;
+        fd00:cafe:beef::/64;
+    };
+    forwarders { 1.1.1.1; 8.8.8.8; };
+    forward first;
+
+    // El secundario no transfiere zonas a nadie
     allow-transfer { none; };
 
-    // Forwarders opcionales (igual que en el primario)
-    forwarders {
-        8.8.8.8;
-        1.1.1.1;
-    };
-    forward only;
-
-    dnssec-enable yes;
     dnssec-validation auto;
-
-    auth-nxdomain no;
     minimal-responses yes;
+    version "not disclosed";
 };

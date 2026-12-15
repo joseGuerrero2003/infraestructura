@@ -1,6 +1,6 @@
 $TTL 86400
 @       IN  SOA     ns1.myempresa.test. admin.myempresa.test. (
-                2025020101 ; Serial
+                2026121401 ; Serial
                 3600       ; Refresh
                 1800       ; Retry
                 604800     ; Expire
@@ -14,6 +14,8 @@ $TTL 86400
 ; -----------------------
 2       IN  PTR     ns1.myempresa.test.
 3       IN  PTR     ns2.myempresa.test.
+4       IN  PTR     dhcp.myempresa.test.
+5       IN  PTR     radius.myempresa.test.
 
 10      IN  PTR     www.myempresa.test.
 20      IN  PTR     mail.myempresa.test.
